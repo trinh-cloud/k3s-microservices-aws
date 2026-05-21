@@ -1,0 +1,62 @@
+---
+- name: Deploy kube-prometheus-stack monitoring
+  hosts: master
+  become: false
+  gather_facts: false
+
+  environment:
+    KUBECONFIG: /home/rocky/.kube/config
+    PATH: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+  tasks:
+    - name: Install Helm 3
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+        /usr/local/bin/helm version
+      args:
+        creates: /usr/local/bin/helm
+        executable: /bin/bash
+      become: true
+
+    - name: Add prometheus-community Helm repository
+      ansible.builtin.command:
+        cmd: helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+
+    - name: Update Helm repositories
+      ansible.builtin.command:
+        cmd: helm repo update
+
+    - name: Install kube-prometheus-stack chart
+      ansible.builtin.shell: |
+        helm status monitoring --namespace monitoring >/dev/null 2>&1 || \
+        helm install monitoring prometheus-community/kube-prometheus-stack \
+          --namespace monitoring \
+          --create-namespace
+      args:
+        executable: /bin/bash
+
+    - name: Wait for Grafana service to be created
+      ansible.builtin.command:
+        cmd: kubectl -n monitoring get service monitoring-grafana
+      register: grafana_service_check
+      retries: 60
+      delay: 5
+      until: grafana_service_check.rc == 0
+
+    - name: Patch Grafana service to NodePort 30002
+      ansible.builtin.command:
+        cmd: >
+          kubectl -n monitoring patch service monitoring-grafana
+          --type merge
+          -p '{"spec":{"type":"NodePort","ports":[{"name":"http-web","port":80,"protocol":"TCP","targetPort":3000,"nodePort":30002}]}}'
+
+    - name: Show Grafana service
+      ansible.builtin.command:
+        cmd: kubectl -n monitoring get service monitoring-grafana -o wide
+      register: grafana_service
+      changed_when: false
+
+    - name: Print Grafana service details
+      ansible.builtin.debug:
+        var: grafana_service.stdout_lines

@@ -1,0 +1,25 @@
+# Local Terraform data and state
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Local secrets and generated outputs
+*.pem
+terraform.output.txt
+
+# Local Ansible inventory with real IP addresses
+ansible/inventory.ini
+
+# Study notes and exported documents
+docs/
+*.pdf
+*.docx
+*.pptx
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

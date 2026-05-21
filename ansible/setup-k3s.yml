@@ -1,0 +1,110 @@
+---
+- name: Install K3s server on master node
+  hosts: master
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Wait for SSH to become available
+      ansible.builtin.wait_for_connection:
+        timeout: 120
+
+    - name: Install curl
+      ansible.builtin.dnf:
+        name: curl
+        state: present
+
+    - name: Install K3s server
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -sfL https://get.k3s.io | sh -
+      args:
+        creates: /etc/systemd/system/k3s.service
+        executable: /bin/bash
+      environment:
+        K3S_NODE_NAME: "{{ inventory_hostname }}"
+
+    - name: Wait for K3s node token
+      ansible.builtin.wait_for:
+        path: /var/lib/rancher/k3s/server/node-token
+        state: present
+        timeout: 120
+
+    - name: Read K3s node token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      register: k3s_node_token_raw
+      no_log: true
+
+    - name: Store K3s node token for worker nodes
+      ansible.builtin.set_fact:
+        k3s_node_token: "{{ k3s_node_token_raw.content | b64decode | trim }}"
+      no_log: true
+
+    - name: Create kubeconfig directory for rocky user
+      ansible.builtin.file:
+        path: /home/rocky/.kube
+        state: directory
+        owner: rocky
+        group: rocky
+        mode: "0755"
+
+    - name: Copy K3s kubeconfig for rocky user
+      ansible.builtin.copy:
+        src: /etc/rancher/k3s/k3s.yaml
+        dest: /home/rocky/.kube/config
+        remote_src: true
+        owner: rocky
+        group: rocky
+        mode: "0600"
+
+    - name: Configure KUBECONFIG for rocky user
+      ansible.builtin.lineinfile:
+        path: /home/rocky/.bashrc
+        line: export KUBECONFIG=/home/rocky/.kube/config
+        create: true
+        owner: rocky
+        group: rocky
+        mode: "0644"
+
+    - name: Configure KUBECONFIG for rocky login shell
+      ansible.builtin.lineinfile:
+        path: /home/rocky/.bash_profile
+        line: export KUBECONFIG=/home/rocky/.kube/config
+        create: true
+        owner: rocky
+        group: rocky
+        mode: "0644"
+
+- name: Install K3s agent on worker nodes
+  hosts: worker
+  become: true
+  gather_facts: false
+
+  vars:
+    master_host: "{{ groups['master'][0] }}"
+    k3s_server_url: "https://{{ hostvars[master_host].private_ip }}:6443"
+    k3s_token: "{{ hostvars[master_host].k3s_node_token }}"
+
+  tasks:
+    - name: Wait for SSH to become available
+      ansible.builtin.wait_for_connection:
+        timeout: 120
+
+    - name: Install curl
+      ansible.builtin.dnf:
+        name: curl
+        state: present
+
+    - name: Install K3s agent and join the cluster
+      ansible.builtin.shell: |
+        set -o pipefail
+        curl -sfL https://get.k3s.io | sh -
+      args:
+        creates: /etc/systemd/system/k3s-agent.service
+        executable: /bin/bash
+      environment:
+        K3S_URL: "{{ k3s_server_url }}"
+        K3S_TOKEN: "{{ k3s_token }}"
+        K3S_NODE_NAME: "{{ inventory_hostname }}"
+      no_log: true
